@@ -63,6 +63,15 @@ def send_advisor_message_notification(conversation, message, customer_name):
         return
 
     content = (message.content or "").strip()
+    placeholders = {
+        "[Image]": "📷 Imagen",
+        "[Document]": "📎 Documento",
+        "[Audio]": "🎵 Audio",
+        "[Video]": "🎥 Video",
+        "[Sticker]": "Sticker",
+    }
+    content = placeholders.get(content, content)
+
     if message.message_type == "image" and not content:
         content = "📷 Imagen"
     elif message.message_type == "document" and not content:
