@@ -456,7 +456,11 @@
         }
 
         async function syncExistingSubscription() {
-            if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+            if (
+                !('Notification' in window) ||
+                !('serviceWorker' in navigator) ||
+                !('PushManager' in window)
+            ) {
                 button.hidden = true;
                 return;
             }
