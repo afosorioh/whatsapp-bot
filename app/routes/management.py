@@ -28,6 +28,11 @@ from app.services.whatsapp_service import (
     send_whatsapp_message,
 )
 from app.services.wompi_service import create_payment_link
+from app.services.push_service import (
+    delete_push_subscription,
+    save_push_subscription,
+    webpush_is_configured,
+)
 from app.routes.wompi import (
     FINAL_PAYMENT_STATUSES,
     make_payment_result_token,
@@ -407,7 +412,125 @@ def inject_management_context():
     return {
         "management_csrf_token": _csrf_token,
         "management_local_datetime": _format_local_datetime,
+        "webpush_enabled": webpush_is_configured(),
+        "webpush_vapid_public_key": current_app.config.get(
+            "WEBPUSH_VAPID_PUBLIC_KEY"
+        ),
     }
+
+
+@management_bp.route("/service-worker.js")
+def service_worker():
+    script = r"""
+self.addEventListener('push', function (event) {
+    let data = {};
+
+    try {
+        data = event.data ? event.data.json() : {};
+    } catch (error) {
+        data = {
+            title: 'Nuevo mensaje de WhatsApp',
+            body: event.data ? event.data.text() : 'Tienes un nuevo mensaje.'
+        };
+    }
+
+    const title = data.title || 'Nuevo mensaje de WhatsApp';
+    const options = {
+        body: data.body || 'Tienes un nuevo mensaje.',
+        tag: data.tag || 'whatsapp-advisor-message',
+        renotify: true,
+        data: {
+            url: data.url || '/chatbot/gestion/'
+        }
+    };
+
+    event.waitUntil(
+        self.registration.showNotification(title, options)
+    );
+});
+
+self.addEventListener('notificationclick', function (event) {
+    event.notification.close();
+
+    const targetUrl = (
+        event.notification.data &&
+        event.notification.data.url
+    ) || '/chatbot/gestion/';
+
+    event.waitUntil(
+        clients.matchAll({
+            type: 'window',
+            includeUncontrolled: true
+        }).then(function (windowClients) {
+            for (const client of windowClients) {
+                if ('focus' in client) {
+                    client.navigate(targetUrl);
+                    return client.focus();
+                }
+            }
+
+            if (clients.openWindow) {
+                return clients.openWindow(targetUrl);
+            }
+
+            return null;
+        })
+    );
+});
+"""
+
+    response = Response(
+        script,
+        mimetype="application/javascript",
+    )
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["Service-Worker-Allowed"] = "/chatbot/gestion/"
+    return response
+
+
+@management_bp.route("/push/subscribe", methods=["POST"])
+@management_required
+def push_subscribe():
+    if not _valid_csrf():
+        abort(400, description="Invalid CSRF token")
+
+    if not webpush_is_configured():
+        return jsonify({
+            "ok": False,
+            "error": "Web Push is not configured on the server",
+        }), 503
+
+    data = request.get_json(silent=True) or {}
+    subscription = data.get("subscription") or {}
+
+    try:
+        saved = save_push_subscription(
+            subscription,
+            user_agent=request.headers.get("User-Agent"),
+        )
+    except ValueError as exc:
+        return jsonify({
+            "ok": False,
+            "error": str(exc),
+        }), 400
+
+    return jsonify({
+        "ok": True,
+        "subscription_id": saved.id,
+    })
+
+
+@management_bp.route("/push/unsubscribe", methods=["POST"])
+@management_required
+def push_unsubscribe():
+    if not _valid_csrf():
+        abort(400, description="Invalid CSRF token")
+
+    data = request.get_json(silent=True) or {}
+    endpoint = data.get("endpoint")
+    delete_push_subscription(endpoint)
+
+    return jsonify({"ok": True})
 
 
 @management_bp.route("/login", methods=["GET", "POST"])
