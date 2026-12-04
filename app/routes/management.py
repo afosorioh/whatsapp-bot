@@ -423,69 +423,57 @@ def inject_management_context():
 def service_worker():
     script = r"""
 self.addEventListener('push', function (event) {
-    let data = {};
-
+    let payload = {};
     try {
-        data = event.data ? event.data.json() : {};
+        payload = event.data ? event.data.json() : {};
     } catch (error) {
-        data = {
-            title: 'Nuevo mensaje de WhatsApp',
-            body: event.data ? event.data.text() : 'Tienes un nuevo mensaje.'
-        };
+        payload = {title: 'Cervecería Libre', body: 'Nuevo mensaje de WhatsApp'};
     }
-
-    const title = data.title || 'Nuevo mensaje de WhatsApp';
+    const title = payload.title || 'Cervecería Libre · WhatsApp';
     const options = {
-        body: data.body || 'Tienes un nuevo mensaje.',
-        tag: data.tag || 'whatsapp-advisor-message',
+        body: payload.body || 'Nuevo mensaje de WhatsApp',
+        tag: payload.tag || 'whatsapp-advisor-message',
         renotify: true,
-        data: {
-            url: data.url || '/chatbot/gestion/'
-        }
+        data: {url: payload.url || '/chatbot/gestion/'}
     };
-
-    event.waitUntil(
-        self.registration.showNotification(title, options)
-    );
+    event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', function (event) {
     event.notification.close();
-
-    const targetUrl = (
-        event.notification.data &&
-        event.notification.data.url
-    ) || '/chatbot/gestion/';
-
+    const targetUrl = (event.notification.data && event.notification.data.url) || '/chatbot/gestion/';
     event.waitUntil(
-        clients.matchAll({
-            type: 'window',
-            includeUncontrolled: true
-        }).then(function (windowClients) {
-            for (const client of windowClients) {
+        clients.matchAll({type: 'window', includeUncontrolled: true}).then(function (clientList) {
+            for (const client of clientList) {
                 if ('focus' in client) {
                     client.navigate(targetUrl);
                     return client.focus();
                 }
             }
-
-            if (clients.openWindow) {
-                return clients.openWindow(targetUrl);
-            }
-
+            if (clients.openWindow) return clients.openWindow(targetUrl);
             return null;
         })
     );
 });
 """
-
-    response = Response(
-        script,
-        mimetype="application/javascript",
-    )
+    response = Response(script, mimetype="application/javascript")
     response.headers["Cache-Control"] = "no-cache"
     response.headers["Service-Worker-Allowed"] = "/chatbot/gestion/"
     return response
+
+
+@management_bp.route("/push/config")
+@management_required
+def push_config():
+    return jsonify({
+        "enabled": webpush_is_configured(),
+        "public_key": (
+            current_app.config.get("WEBPUSH_VAPID_PUBLIC_KEY")
+            if webpush_is_configured()
+            else None
+        ),
+        "service_worker_url": url_for("management.service_worker"),
+    })
 
 
 @management_bp.route("/push/subscribe", methods=["POST"])
@@ -493,31 +481,17 @@ self.addEventListener('notificationclick', function (event) {
 def push_subscribe():
     if not _valid_csrf():
         abort(400, description="Invalid CSRF token")
-
     if not webpush_is_configured():
-        return jsonify({
-            "ok": False,
-            "error": "Web Push is not configured on the server",
-        }), 503
-
-    data = request.get_json(silent=True) or {}
-    subscription = data.get("subscription") or {}
-
+        abort(503, description="Web Push is not configured")
+    subscription_data = request.get_json(silent=True) or {}
     try:
-        saved = save_push_subscription(
-            subscription,
+        subscription = save_push_subscription(
+            subscription_data,
             user_agent=request.headers.get("User-Agent"),
         )
     except ValueError as exc:
-        return jsonify({
-            "ok": False,
-            "error": str(exc),
-        }), 400
-
-    return jsonify({
-        "ok": True,
-        "subscription_id": saved.id,
-    })
+        abort(400, description=str(exc))
+    return jsonify({"status": "subscribed", "subscription_id": subscription.id})
 
 
 @management_bp.route("/push/unsubscribe", methods=["POST"])
@@ -525,12 +499,12 @@ def push_subscribe():
 def push_unsubscribe():
     if not _valid_csrf():
         abort(400, description="Invalid CSRF token")
-
     data = request.get_json(silent=True) or {}
     endpoint = data.get("endpoint")
+    if not endpoint:
+        abort(400, description="Push endpoint is required")
     delete_push_subscription(endpoint)
-
-    return jsonify({"ok": True})
+    return jsonify({"status": "unsubscribed"})
 
 
 @management_bp.route("/login", methods=["GET", "POST"])
@@ -564,196 +538,6 @@ def login():
         error=error,
         configuration_error=False,
     )
-
-
-@management_bp.route("/service-worker.js")
-def service_worker():
-    script = r"""
-self.addEventListener('push', function (event) {
-    let payload = {};
-
-    try {
-        payload = event.data ? event.data.json() : {};
-    } catch (error) {
-        payload = {
-            title: 'Cervecería Libre',
-            body: event.data ? event.data.text() : 'Nuevo mensaje de WhatsApp'
-        };
-    }
-
-    const title = payload.title || 'Cervecería Libre · WhatsApp';
-    const options = {
-        body: payload.body || 'Nuevo mensaje de WhatsApp',
-        tag: payload.tag || 'whatsapp-advisor-message',
-        data: {
-            url: payload.url || '/chatbot/gestion/'
-        }
-    };
-
-    event.waitUntil(
-        self.registration.showNotification(title, options)
-    );
-});
-
-self.addEventListener('notificationclick', function (event) {
-    event.notification.close();
-
-    const targetUrl = (
-        event.notification.data
-        && event.notification.data.url
-    ) || '/chatbot/gestion/';
-
-    event.waitUntil(
-        clients.matchAll({
-            type: 'window',
-            includeUncontrolled: true
-        }).then(function (clientList) {
-            for (const client of clientList) {
-                if ('focus' in client) {
-                    client.navigate(targetUrl);
-                    return client.focus();
-                }
-            }
-
-            if (clients.openWindow) {
-                return clients.openWindow(targetUrl);
-            }
-        })
-    );
-});
-"""
-
-    response = Response(script, mimetype="application/javascript")
-    response.headers["Cache-Control"] = "no-cache"
-    response.headers["Service-Worker-Allowed"] = "/chatbot/gestion/"
-    return response
-
-
-@management_bp.route("/push/config")
-@management_required
-def push_config():
-    return jsonify({
-        "enabled": webpush_is_configured(),
-        "public_key": (
-            current_app.config.get("WEBPUSH_VAPID_PUBLIC_KEY")
-            if webpush_is_configured()
-            else None
-        ),
-        "service_worker_url": url_for("management.service_worker"),
-    })
-
-
-@management_bp.route("/push/subscribe", methods=["POST"])
-@management_required
-def push_subscribe():
-    if not _valid_csrf():
-        abort(400, description="Invalid CSRF token")
-
-    if not webpush_is_configured():
-        abort(503, description="Web Push is not configured")
-
-    subscription_data = request.get_json(silent=True) or {}
-
-    try:
-        subscription = save_push_subscription(
-            subscription_data,
-            user_agent=request.headers.get("User-Agent"),
-        )
-    except ValueError as exc:
-        abort(400, description=str(exc))
-
-    return jsonify({
-        "status": "subscribed",
-        "subscription_id": subscription.id,
-    })
-
-
-@management_bp.route("/push/unsubscribe", methods=["POST"])
-@management_required
-def push_unsubscribe():
-    if not _valid_csrf():
-        abort(400, description="Invalid CSRF token")
-
-    data = request.get_json(silent=True) or {}
-    endpoint = data.get("endpoint")
-
-    if not endpoint:
-        abort(400, description="Push endpoint is required")
-
-    delete_push_subscription(endpoint)
-
-    return jsonify({"status": "unsubscribed"})
-
-
-@management_bp.route("/push-sw.js")
-def push_service_worker():
-    script = r"""
-self.addEventListener('push', function (event) {
-    let data = {};
-    try { data = event.data ? event.data.json() : {}; } catch (error) {}
-    const title = data.title || 'Cervecería Libre · WhatsApp';
-    const options = {
-        body: data.body || 'Nuevo mensaje de WhatsApp',
-        tag: data.tag || 'whatsapp-advisor-message',
-        renotify: true,
-        data: {url: data.url || '/chatbot/gestion/'}
-    };
-    event.waitUntil(self.registration.showNotification(title, options));
-});
-
-self.addEventListener('notificationclick', function (event) {
-    event.notification.close();
-    const targetUrl = (event.notification.data && event.notification.data.url) || '/chatbot/gestion/';
-    event.waitUntil(
-        clients.matchAll({type: 'window', includeUncontrolled: true}).then(function (windowClients) {
-            for (const client of windowClients) {
-                if (client.url.startsWith(self.location.origin) && "focus" in client) {
-                    if ("navigate" in client) { client.navigate(targetUrl); }
-                    return client.focus();
-                }
-            }
-            if (clients.openWindow) return clients.openWindow(targetUrl);
-        })
-    );
-});
-"""
-    return Response(
-        script,
-        mimetype="application/javascript",
-        headers={"Cache-Control": "no-cache"},
-    )
-
-
-@management_bp.route("/push/subscribe", methods=["POST"])
-@management_required
-def push_subscribe():
-    if not _valid_csrf():
-        abort(400, description="Invalid CSRF token")
-
-    payload = request.get_json(silent=True) or {}
-    subscription = payload.get("subscription") or payload
-
-    try:
-        saved = save_push_subscription(
-            subscription,
-            user_agent=request.headers.get("User-Agent"),
-        )
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-
-    return jsonify({"ok": True, "subscription_id": saved.id})
-
-
-@management_bp.route("/push/unsubscribe", methods=["POST"])
-@management_required
-def push_unsubscribe():
-    if not _valid_csrf():
-        abort(400, description="Invalid CSRF token")
-
-    payload = request.get_json(silent=True) or {}
-    endpoint = payload.get("endpoint")
-    deleted = delete_push_subscription(endpoint)
-    return jsonify({"ok": True, "deleted": deleted})
 
 
 @management_bp.route("/logout", methods=["POST"])
