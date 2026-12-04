@@ -424,11 +424,13 @@ def service_worker():
     script = r"""
 self.addEventListener('push', function (event) {
     let payload = {};
+
     try {
         payload = event.data ? event.data.json() : {};
     } catch (error) {
         payload = {title: 'Cervecería Libre', body: 'Nuevo mensaje de WhatsApp'};
     }
+
     const title = payload.title || 'Cervecería Libre · WhatsApp';
     const options = {
         body: payload.body || 'Nuevo mensaje de WhatsApp',
@@ -436,23 +438,52 @@ self.addEventListener('push', function (event) {
         renotify: true,
         data: {url: payload.url || '/chatbot/gestion/'}
     };
-    event.waitUntil(self.registration.showNotification(title, options));
+    const targetUrl = new URL(options.data.url, self.location.origin).href;
+
+    event.waitUntil(
+        clients.matchAll({type: 'window', includeUncontrolled: true})
+            .then(function (clientList) {
+                const alreadyVisible = clientList.some(function (client) {
+                    return client.focused && client.url === targetUrl;
+                });
+
+                if (alreadyVisible) return null;
+                return self.registration.showNotification(title, options);
+            })
+    );
 });
 
 self.addEventListener('notificationclick', function (event) {
     event.notification.close();
-    const targetUrl = (event.notification.data && event.notification.data.url) || '/chatbot/gestion/';
+
+    const targetUrl = new URL(
+        (event.notification.data && event.notification.data.url)
+            || '/chatbot/gestion/',
+        self.location.origin
+    ).href;
+
     event.waitUntil(
-        clients.matchAll({type: 'window', includeUncontrolled: true}).then(function (clientList) {
-            for (const client of clientList) {
-                if ('focus' in client) {
-                    client.navigate(targetUrl);
-                    return client.focus();
+        clients.matchAll({type: 'window', includeUncontrolled: true})
+            .then(function (clientList) {
+                const exactClient = clientList.find(function (client) {
+                    return client.url === targetUrl;
+                });
+
+                if (exactClient) return exactClient.focus();
+
+                const managementClient = clientList.find(function (client) {
+                    return client.url.indexOf('/chatbot/gestion/') !== -1;
+                });
+
+                if (managementClient) {
+                    return managementClient.navigate(targetUrl).then(function () {
+                        return managementClient.focus();
+                    });
                 }
-            }
-            if (clients.openWindow) return clients.openWindow(targetUrl);
-            return null;
-        })
+
+                if (clients.openWindow) return clients.openWindow(targetUrl);
+                return null;
+            })
     );
 });
 """
@@ -483,7 +514,8 @@ def push_subscribe():
         abort(400, description="Invalid CSRF token")
     if not webpush_is_configured():
         abort(503, description="Web Push is not configured")
-    subscription_data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True) or {}
+    subscription_data = data.get("subscription") or data
     try:
         subscription = save_push_subscription(
             subscription_data,
