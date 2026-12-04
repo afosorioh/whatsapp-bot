@@ -163,7 +163,7 @@
         </div>
 
         <div class="topbar-actions">
-            {% if webpush_enabled %}
+            {% if config.WEBPUSH_VAPID_PUBLIC_KEY and config.WEBPUSH_VAPID_PRIVATE_KEY and config.WEBPUSH_VAPID_SUBJECT %}
             <button
                 id="notification-toggle"
                 class="btn btn-secondary notification-button"
@@ -191,13 +191,13 @@
         {% block content %}{% endblock %}
     </main>
 
-    {% if session.get('chatbot_management_authenticated') and webpush_enabled %}
+    {% if session.get('chatbot_management_authenticated') and config.WEBPUSH_VAPID_PUBLIC_KEY and config.WEBPUSH_VAPID_PRIVATE_KEY and config.WEBPUSH_VAPID_SUBJECT %}
     <script>
     (function () {
         const button = document.getElementById('notification-toggle');
         if (!button) return;
 
-        const publicKey = {{ webpush_vapid_public_key|tojson }};
+        const publicKey = {{ config.WEBPUSH_VAPID_PUBLIC_KEY|tojson }};
         const csrfToken = {{ management_csrf_token()|tojson }};
         const workerUrl = {{ url_for('management.service_worker')|tojson }};
         const subscribeUrl = {{ url_for('management.push_subscribe')|tojson }};
