@@ -120,7 +120,10 @@ def send_advisor_message_notification(conversation, message, customer_name):
                 ttl=300,
             )
         except WebPushException as exc:
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            status_code = (
+                getattr(exc, "status_code", None)
+                or getattr(getattr(exc, "response", None), "status_code", None)
+            )
             if status_code in (404, 410):
                 expired.append(subscription)
             else:
