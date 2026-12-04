@@ -685,6 +685,77 @@ def push_unsubscribe():
     return jsonify({"status": "unsubscribed"})
 
 
+@management_bp.route("/push-sw.js")
+def push_service_worker():
+    script = r"""
+self.addEventListener('push', function (event) {
+    let data = {};
+    try { data = event.data ? event.data.json() : {}; } catch (error) {}
+    const title = data.title || 'Cervecería Libre · WhatsApp';
+    const options = {
+        body: data.body || 'Nuevo mensaje de WhatsApp',
+        tag: data.tag || 'whatsapp-advisor-message',
+        renotify: true,
+        data: {url: data.url || '/chatbot/gestion/'}
+    };
+    event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', function (event) {
+    event.notification.close();
+    const targetUrl = (event.notification.data && event.notification.data.url) || '/chatbot/gestion/';
+    event.waitUntil(
+        clients.matchAll({type: 'window', includeUncontrolled: true}).then(function (windowClients) {
+            for (const client of windowClients) {
+                if (client.url.startsWith(self.location.origin) && "focus" in client) {
+                    if ("navigate" in client) { client.navigate(targetUrl); }
+                    return client.focus();
+                }
+            }
+            if (clients.openWindow) return clients.openWindow(targetUrl);
+        })
+    );
+});
+"""
+    return Response(
+        script,
+        mimetype="application/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@management_bp.route("/push/subscribe", methods=["POST"])
+@management_required
+def push_subscribe():
+    if not _valid_csrf():
+        abort(400, description="Invalid CSRF token")
+
+    payload = request.get_json(silent=True) or {}
+    subscription = payload.get("subscription") or payload
+
+    try:
+        saved = save_push_subscription(
+            subscription,
+            user_agent=request.headers.get("User-Agent"),
+        )
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+    return jsonify({"ok": True, "subscription_id": saved.id})
+
+
+@management_bp.route("/push/unsubscribe", methods=["POST"])
+@management_required
+def push_unsubscribe():
+    if not _valid_csrf():
+        abort(400, description="Invalid CSRF token")
+
+    payload = request.get_json(silent=True) or {}
+    endpoint = payload.get("endpoint")
+    deleted = delete_push_subscription(endpoint)
+    return jsonify({"ok": True, "deleted": deleted})
+
+
 @management_bp.route("/logout", methods=["POST"])
 @management_required
 def logout():
