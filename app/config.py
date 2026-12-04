@@ -57,6 +57,13 @@ class Config:
         "https://gestion.cervecerialibre.com/chatbot/wompi/payment-result"
     )
 
+    WEBPUSH_VAPID_PUBLIC_KEY = os.getenv("WEBPUSH_VAPID_PUBLIC_KEY")
+    WEBPUSH_VAPID_PRIVATE_KEY = os.getenv("WEBPUSH_VAPID_PRIVATE_KEY")
+    WEBPUSH_VAPID_SUBJECT = os.getenv(
+        "WEBPUSH_VAPID_SUBJECT",
+        "mailto:admin@cervecerialibre.com"
+    )
+
     # Lightweight internal management inbox authentication.
     # The token is submitted once on the login page and then kept in the
     # signed Flask session cookie. Never expose the token in a URL.
