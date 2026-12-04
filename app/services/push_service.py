@@ -1,6 +1,6 @@
 import json
 
-from flask import current_app, url_for
+from flask import current_app
 from pywebpush import WebPushException, webpush
 
 from app import db
@@ -74,14 +74,16 @@ def send_advisor_message_notification(conversation, message, customer_name):
     elif message.message_type == "sticker" and not content:
         content = "Sticker"
 
+    management_url = current_app.config.get(
+        "CHATBOT_MANAGEMENT_URL",
+        "https://gestion.cervecerialibre.com/chatbot/gestion/",
+    ).rstrip("/")
+    conversation_url = f"{management_url}/conversation/{conversation.id}"
+
     payload = json.dumps({
         "title": f"Nuevo mensaje · {customer_name}",
         "body": content[:180] or "Nuevo mensaje de WhatsApp",
-        "url": url_for(
-            "management.conversation_detail",
-            conversation_id=conversation.id,
-            _external=True,
-        ),
+        "url": conversation_url,
         "conversation_id": conversation.id,
         "message_id": message.id,
         "tag": f"conversation-{conversation.id}",
