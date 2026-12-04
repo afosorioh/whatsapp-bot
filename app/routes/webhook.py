@@ -7,6 +7,7 @@ from sqlalchemy import or_
 from app import db
 from app.models import Conversation, Customer, Message
 from app.services.bot_service import process_incoming_message
+from app.services.push_service import send_advisor_message_notification
 from app.services.whatsapp_service import send_whatsapp_message
 
 
@@ -185,6 +186,31 @@ def _store_handoff_message(
 
     db.session.add(message)
     db.session.commit()
+
+    customer = (
+        db.session.get(Customer, conversation.customer_id)
+        if conversation.customer_id
+        else None
+    )
+    customer_name = (
+        profile_name
+        or context.get("profile_name")
+        or context.get("customer_name")
+        or (customer.name if customer else None)
+        or "Cliente WhatsApp"
+    )
+
+    try:
+        send_advisor_message_notification(
+            conversation,
+            message,
+            customer_name,
+        )
+    except Exception:
+        current_app.logger.exception(
+            "Unable to send advisor Web Push notification for message %s",
+            message.id,
+        )
 
     print(
         "HUMAN HANDOFF MESSAGE STORED:",

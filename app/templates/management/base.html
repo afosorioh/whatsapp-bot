@@ -41,12 +41,15 @@
             flex-wrap: wrap;
         }
 
-        .topbar-left {
+        .topbar-left,
+        .topbar-actions {
             display: flex;
             align-items: center;
-            gap: 20px;
+            gap: 10px;
             flex-wrap: wrap;
         }
+
+        .topbar-left { gap: 20px; }
 
         .topbar-title {
             font-weight: 700;
@@ -114,6 +117,17 @@
             color: var(--danger);
         }
 
+        .notification-button.enabled {
+            background: #dcfae6;
+            color: #067647;
+        }
+
+        .notification-button.blocked {
+            background: #fff4cc;
+            color: #9a6700;
+            cursor: not-allowed;
+        }
+
         .logout-form { margin: 0; }
 
         .flash {
@@ -148,10 +162,22 @@
             </nav>
         </div>
 
-        <form class="logout-form" action="{{ url_for('management.logout') }}" method="post">
-            <input type="hidden" name="csrf_token" value="{{ management_csrf_token() }}">
-            <button class="btn btn-secondary" type="submit">Sign out</button>
-        </form>
+        <div class="topbar-actions">
+            {% if config.WEBPUSH_VAPID_PUBLIC_KEY and config.WEBPUSH_VAPID_PRIVATE_KEY and config.WEBPUSH_VAPID_SUBJECT %}
+            <button
+                id="notification-toggle"
+                class="btn btn-secondary notification-button"
+                type="button"
+            >
+                🔔 Enable notifications
+            </button>
+            {% endif %}
+
+            <form class="logout-form" action="{{ url_for('management.logout') }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ management_csrf_token() }}">
+                <button class="btn btn-secondary" type="submit">Sign out</button>
+            </form>
+        </div>
     </header>
     {% endif %}
 
@@ -164,6 +190,181 @@
 
         {% block content %}{% endblock %}
     </main>
+
+    {% if session.get('chatbot_management_authenticated') and config.WEBPUSH_VAPID_PUBLIC_KEY and config.WEBPUSH_VAPID_PRIVATE_KEY and config.WEBPUSH_VAPID_SUBJECT %}
+    <script>
+    (function () {
+        const button = document.getElementById('notification-toggle');
+        if (!button) return;
+
+        const publicKey = {{ config.WEBPUSH_VAPID_PUBLIC_KEY|tojson }};
+        const csrfToken = {{ management_csrf_token()|tojson }};
+        const workerUrl = {{ url_for('management.service_worker')|tojson }};
+        const subscribeUrl = {{ url_for('management.push_subscribe')|tojson }};
+        const unsubscribeUrl = {{ url_for('management.push_unsubscribe')|tojson }};
+
+        let registration = null;
+        let currentSubscription = null;
+
+        function base64UrlToUint8Array(value) {
+            const padding = '='.repeat((4 - value.length % 4) % 4);
+            const base64 = (value + padding)
+                .replace(/-/g, '+')
+                .replace(/_/g, '/');
+            const raw = atob(base64);
+            return Uint8Array.from(
+                Array.from(raw).map(function (char) {
+                    return char.charCodeAt(0);
+                })
+            );
+        }
+
+        function setState(state) {
+            button.classList.remove('enabled', 'blocked');
+            button.disabled = false;
+
+            if (state === 'enabled') {
+                button.classList.add('enabled');
+                button.textContent = '🔔 Notifications on';
+                return;
+            }
+
+            if (state === 'blocked') {
+                button.classList.add('blocked');
+                button.textContent = '🔕 Notifications blocked';
+                button.disabled = true;
+                return;
+            }
+
+            if (state === 'unsupported') {
+                button.textContent = '🔕 Notifications unavailable';
+                button.disabled = true;
+                return;
+            }
+
+            button.textContent = '🔔 Enable notifications';
+        }
+
+        async function postJson(url, payload) {
+            const response = await fetch(url, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': csrfToken,
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify(payload)
+            });
+
+            if (!response.ok) {
+                throw new Error('Notification request failed');
+            }
+
+            return response.json();
+        }
+
+        async function saveSubscription(subscription) {
+            await postJson(subscribeUrl, subscription.toJSON());
+        }
+
+        async function initialize() {
+            if (
+                !('Notification' in window)
+                || !('serviceWorker' in navigator)
+                || !('PushManager' in window)
+            ) {
+                setState('unsupported');
+                return;
+            }
+
+            registration = await navigator.serviceWorker.register(
+                workerUrl,
+                {scope: '/chatbot/gestion/'}
+            );
+
+            currentSubscription = await registration.pushManager.getSubscription();
+
+            if (Notification.permission === 'denied') {
+                setState('blocked');
+                return;
+            }
+
+            if (Notification.permission === 'granted' && currentSubscription) {
+                await saveSubscription(currentSubscription);
+                setState('enabled');
+                return;
+            }
+
+            setState('disabled');
+        }
+
+        button.addEventListener('click', async function () {
+            button.disabled = true;
+
+            try {
+                if (currentSubscription) {
+                    const endpoint = currentSubscription.endpoint;
+
+                    await postJson(unsubscribeUrl, {endpoint: endpoint});
+                    await currentSubscription.unsubscribe();
+
+                    currentSubscription = null;
+                    setState('disabled');
+                    return;
+                }
+
+                const permission = (
+                    Notification.permission === 'granted'
+                        ? 'granted'
+                        : await Notification.requestPermission()
+                );
+
+                if (permission === 'denied') {
+                    setState('blocked');
+                    return;
+                }
+
+                if (permission !== 'granted') {
+                    setState('disabled');
+                    return;
+                }
+
+                if (!registration) {
+                    registration = await navigator.serviceWorker.register(
+                        workerUrl,
+                        {scope: '/chatbot/gestion/'}
+                    );
+                }
+
+                currentSubscription = await registration.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: base64UrlToUint8Array(publicKey)
+                });
+
+                await saveSubscription(currentSubscription);
+                setState('enabled');
+            } catch (error) {
+                console.error('Unable to change Web Push subscription', error);
+                setState('disabled');
+                alert('No fue posible activar las notificaciones en este navegador.');
+            } finally {
+                if (
+                    !button.classList.contains('blocked')
+                    && button.textContent !== '🔕 Notifications unavailable'
+                ) {
+                    button.disabled = false;
+                }
+            }
+        });
+
+        initialize().catch(function (error) {
+            console.error('Web Push initialization failed', error);
+            setState('disabled');
+        });
+    })();
+    </script>
+    {% endif %}
 
     {% block scripts %}{% endblock %}
 </body>
