@@ -24,6 +24,7 @@ def create_app():
         Reservation,
         Payment,
         BarLocation,
+        PushSubscription,
     )
 
     from app.routes.webhook import webhook_bp
