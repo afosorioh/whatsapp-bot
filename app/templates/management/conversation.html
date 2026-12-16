@@ -497,7 +497,7 @@
             {% endfor %}
         </div>
 
-        {% if conversation.human_handoff and conversation.current_state != 'CLOSED' %}
+        {% if conversation.human_handoff and conversation.current_state != 'CLOSED' and not (conversation.context or {}).get('delivery_block') %}
         <form
             id="message-composer"
             class="composer"
@@ -545,7 +545,7 @@
             {% endif %}
         </div>
 
-        {% if conversation.human_handoff and conversation.current_state != 'CLOSED' %}
+        {% if conversation.human_handoff and conversation.current_state != 'CLOSED' and not (conversation.context or {}).get('delivery_block') %}
         <div class="card sidebar-card">
             <h3 style="margin-top:0;margin-bottom:4px;">Payment link</h3>
             <div class="muted" style="font-size:13px;margin-bottom:12px;">
@@ -973,6 +973,7 @@
             const data = await response.json();
             const warning = document.getElementById("delivery-block-warning");
             if (warning) warning.hidden = !data.delivery_block;
+            if (data.delivery_block && composer) composer.hidden = true;
             (data.messages || []).forEach(function (message) {
                 appendMessage(message);
                 lastId = Math.max(lastId, message.id);
