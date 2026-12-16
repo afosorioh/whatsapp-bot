@@ -501,6 +501,7 @@ def save_message(conversation, direction, content, raw_payload=None):
     )
     db.session.add(message)
     db.session.commit()
+    return message
 
 def build_products_message():
     products = Product.query.filter_by(active=True).order_by(Product.name).all()
@@ -548,7 +549,8 @@ def process_incoming_message(
     text,
     customer_phone=None,
     customer_username=None,
-    profile_name=None
+    profile_name=None,
+    message_context=None,
 ):
     # "phone" es el identificador técnico de la conversación.
     # Puede ser un teléfono o un BSUID CO.xxxxx.
@@ -590,6 +592,8 @@ def process_incoming_message(
 
     incoming_text = text.strip()
     save_message(conversation, "inbound", incoming_text)
+    if message_context is not None:
+        message_context["conversation_id"] = conversation.id
 
     normalized = incoming_text.lower()
 
