@@ -446,6 +446,17 @@
         {% endif %}
         <div class="message-time">
             {% if message.created_at %}{{ management_local_datetime(message.created_at) }}{% endif %}
+            {% if message.direction == 'outbound' %}
+                {% set delivery = (message.raw_payload or {}).get('delivery') or {} %}
+                <span class="delivery-status" style="color:{{ '#b42318' if delivery.get('status') == 'failed' else '#1675c1' if delivery.get('status') == 'read' else 'inherit' }};">
+                    {% if delivery.get('status') == 'failed' %}⚠ Fallido {{ delivery.get('code', '') }} — {{ delivery.get('description', '') }}
+                    {% elif delivery.get('status') == 'read' %}✓✓ Leído
+                    {% elif delivery.get('status') == 'delivered' %}✓✓ Entregado
+                    {% elif delivery.get('status') == 'sent' %}✓ Enviado
+                    {% elif message.whatsapp_message_id %}◷ Pendiente
+                    {% else %}Sin confirmación{% endif %}
+                </span>
+            {% endif %}
         </div>
     </div>
 </div>
@@ -461,7 +472,17 @@
         <div class="chat-header">
             <div>
                 <div style="font-weight:750;font-size:18px;">{{ customer_name }}</div>
-                <div class="muted">{{ customer_contact }}</div>
+                <div class="muted" style="overflow-wrap:anywhere;">{{ customer_contact }}</div>
+                {% set identity = conversation.context or {} %}
+                {% if identity.get('customer_username') %}
+                <div class="muted">Usuario: {{ identity.get('customer_username') }}</div>
+                {% endif %}
+                {% if customer_contact and customer_contact.startswith('+') and customer_contact[1:].isdigit() %}
+                <a href="tel:{{ customer_contact }}">Llamar al cliente</a>
+                {% endif %}
+                <div id="delivery-block-warning" role="alert" style="color:#b42318;font-size:13px;margin-top:6px;" {% if not identity.get('delivery_block') %}hidden{% endif %}>
+                    Meta 130497: envío restringido por país. Revisa los datos de contacto para atención por un canal permitido. No reintentes por Cloud API.
+                </div>
             </div>
             {% if conversation.human_handoff and conversation.current_state != 'CLOSED' %}
                 <span style="background:#dcfae6;color:#067647;padding:6px 10px;border-radius:999px;font-weight:700;font-size:13px;">Advisor mode</span>
@@ -891,6 +912,25 @@
         return fragment;
     }
 
+    function renderDelivery(row, delivery) {
+        if (!row || !row.classList.contains('outbound')) return;
+        const time = row.querySelector('.message-time');
+        if (!time) return;
+        let label = time.querySelector('.delivery-status');
+        if (!label) {
+            label = document.createElement('span');
+            label.className = 'delivery-status';
+            time.appendChild(document.createTextNode(' '));
+            time.appendChild(label);
+        }
+        const d = delivery || {};
+        const labels = {sent: '✓ Enviado', delivered: '✓✓ Entregado', read: '✓✓ Leído'};
+        label.textContent = d.status === 'failed'
+            ? ['⚠ Fallido', d.code, d.description].filter(Boolean).join(' ')
+            : labels[d.status] || 'Sin confirmación';
+        label.style.color = d.status === 'failed' ? '#b42318' : d.status === 'read' ? '#1675c1' : 'inherit';
+    }
+
     function appendMessage(message) {
         if (!container) return;
         if (document.querySelector('[data-message-id="' + message.id + '"]')) return;
@@ -910,6 +950,7 @@
         bubble.appendChild(time);
         row.appendChild(bubble);
         container.appendChild(row);
+        renderDelivery(row, message.delivery);
         scrollToBottom();
     }
 
@@ -930,9 +971,14 @@
             );
             if (!response.ok) return;
             const data = await response.json();
+            const warning = document.getElementById("delivery-block-warning");
+            if (warning) warning.hidden = !data.delivery_block;
             (data.messages || []).forEach(function (message) {
                 appendMessage(message);
                 lastId = Math.max(lastId, message.id);
+            });
+            (data.delivery_updates || []).forEach(function (item) {
+                renderDelivery(container.querySelector('[data-message-id="' + item.id + '"]'), item.delivery);
             });
         } catch (error) {
             console.debug('Inbox polling failed', error);
