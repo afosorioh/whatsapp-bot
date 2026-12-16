@@ -273,6 +273,7 @@ def _serialize_message(message):
         "content": message.content or "",
         "message_type": message.message_type or "text",
         "media": _message_media_metadata(message),
+        "delivery": (message.raw_payload or {}).get("delivery") or {},
         "created_at": _local_isoformat(message.created_at),
     }
 
@@ -758,6 +759,13 @@ def conversation_messages(conversation_id):
             and conversation.current_state != "CLOSED"
         ),
         "messages": [_serialize_message(message) for message in messages],
+        "delivery_updates": [
+            {"id": item.id, "delivery": (item.raw_payload or {}).get("delivery") or {}}
+            for item in Message.query.filter_by(
+                conversation_id=conversation.id, direction="outbound"
+            ).all()
+        ],
+        "delivery_block": (conversation.context or {}).get("delivery_block"),
     })
 
 
@@ -812,6 +820,10 @@ def send_message(conversation_id):
 
     if not conversation:
         abort(404)
+
+    if (conversation.context or {}).get("delivery_block") == "130497":
+        flash("Meta 130497: WhatsApp delivery restricted. Use a permitted contact channel.", "warning")
+        return redirect(url_for("management.conversation_detail", conversation_id=conversation.id))
 
     if (
         not conversation.human_handoff
@@ -942,6 +954,10 @@ def send_contact(conversation_id):
     if not conversation:
         abort(404)
 
+    if (conversation.context or {}).get("delivery_block") == "130497":
+        flash("Meta 130497: WhatsApp delivery restricted. Use a permitted contact channel.", "warning")
+        return redirect(url_for("management.conversation_detail", conversation_id=conversation.id))
+
     if (
         not conversation.human_handoff
         or conversation.current_state == "CLOSED"
@@ -1032,6 +1048,10 @@ def send_payment_link(conversation_id):
 
     if not conversation:
         abort(404)
+
+    if (conversation.context or {}).get("delivery_block") == "130497":
+        flash("Meta 130497: WhatsApp delivery restricted. Use a permitted contact channel.", "warning")
+        return redirect(url_for("management.conversation_detail", conversation_id=conversation.id))
 
     if (
         not conversation.human_handoff

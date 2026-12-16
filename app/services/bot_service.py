@@ -491,7 +491,7 @@ def get_or_create_conversation(customer):
     return conversation
 
 
-def save_message(conversation, direction, content, raw_payload=None):
+def save_message(conversation, direction, content, raw_payload=None, message_context=None):
     message = Message(
         conversation_id=conversation.id,
         direction=direction,
@@ -501,6 +501,9 @@ def save_message(conversation, direction, content, raw_payload=None):
     )
     db.session.add(message)
     db.session.commit()
+    if message_context is not None:
+        message_context["outbound_id"] = message.id
+    return message
 
 def build_products_message():
     products = Product.query.filter_by(active=True).order_by(Product.name).all()
@@ -548,7 +551,8 @@ def process_incoming_message(
     text,
     customer_phone=None,
     customer_username=None,
-    profile_name=None
+    profile_name=None,
+    message_context=None,
 ):
     # "phone" es el identificador técnico de la conversación.
     # Puede ser un teléfono o un BSUID CO.xxxxx.
@@ -590,6 +594,8 @@ def process_incoming_message(
 
     incoming_text = text.strip()
     save_message(conversation, "inbound", incoming_text)
+    if message_context is not None:
+        message_context["conversation_id"] = conversation.id
 
     normalized = incoming_text.lower()
 
@@ -602,13 +608,13 @@ def process_incoming_message(
         db.session.commit()
 
         reply = main_menu()
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
     if conversation.current_state == "WAITING_PRODUCT_SELECTION":
         if not normalized.startswith("product_"):
             reply = "Por favor selecciona una cerveza desde la lista enviada."
-            save_message(conversation, "outbound", reply)
+            save_message(conversation, "outbound", reply, message_context=message_context)
             return reply
 
         product_id = int(normalized.replace("product_", ""))
@@ -617,7 +623,7 @@ def process_incoming_message(
 
         if not product or not product.active:
             reply = "Ese producto ya no está disponible. Escribe *3* para ver la lista actualizada."
-            save_message(conversation, "outbound", reply)
+            save_message(conversation, "outbound", reply, message_context=message_context)
             return reply
 
         context = dict(conversation.context or {})
@@ -635,7 +641,7 @@ def process_incoming_message(
             f"Disponible: {product.stock_quantity}\n\n"
             "¿Cuántas unidades deseas?"
         )
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
 
@@ -644,12 +650,12 @@ def process_incoming_message(
             quantity = Decimal(incoming_text.replace(",", "."))
         except Exception:
             reply = "Por favor escribe solo la cantidad. Ejemplo: 6"
-            save_message(conversation, "outbound", reply)
+            save_message(conversation, "outbound", reply, message_context=message_context)
             return reply
 
         if quantity <= 0:
             reply = "La cantidad debe ser mayor que cero."
-            save_message(conversation, "outbound", reply)
+            save_message(conversation, "outbound", reply, message_context=message_context)
             return reply
 
         context = dict(conversation.context or {})
@@ -659,7 +665,7 @@ def process_incoming_message(
 
         if not product or not product.active:
             reply = "El producto seleccionado ya no está disponible. Escribe *3* para iniciar de nuevo."
-            save_message(conversation, "outbound", reply)
+            save_message(conversation, "outbound", reply, message_context=message_context)
             return reply
 
         if quantity > product.stock_quantity:
@@ -689,7 +695,7 @@ def process_incoming_message(
                 "cantidad menor."
             )
 
-            save_message(conversation, "outbound", reply)
+            save_message(conversation, "outbound", reply, message_context=message_context)
             return reply
 
         items = context.get("items", [])
@@ -714,7 +720,7 @@ def process_incoming_message(
         send_whatsapp_order_buttons(phone)
 
         reply = "Producto agregado al pedido ✅"
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
 
@@ -727,7 +733,7 @@ def process_incoming_message(
             db.session.commit()
 
             reply = "Selecciona otra cerveza de la lista 🍺"
-            save_message(conversation, "outbound", reply)
+            save_message(conversation, "outbound", reply, message_context=message_context)
             return reply
 
         if normalized == "finish_order":
@@ -735,11 +741,11 @@ def process_incoming_message(
             db.session.commit()
 
             reply = "Perfecto. Ahora por favor indícame tu *nombre completo*."
-            save_message(conversation, "outbound", reply)
+            save_message(conversation, "outbound", reply, message_context=message_context)
             return reply
 
         reply = "Por favor selecciona *Agregar otra* o *Finalizar*."
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
     if conversation.current_state == "WAITING_CUSTOMER_NAME":
@@ -750,7 +756,7 @@ def process_incoming_message(
         db.session.commit()
 
         reply = "Gracias. Ahora indícame la *dirección y ciudad de entrega*."
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
     if conversation.current_state == "WAITING_DELIVERY_ADDRESS":
@@ -761,7 +767,7 @@ def process_incoming_message(
         db.session.commit()
 
         reply = "Perfecto. ¿En qué *día y rango de horario puedes recibir el pedido*?"
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
     if conversation.current_state == "WAITING_DELIVERY_TIME":
@@ -787,7 +793,7 @@ def process_incoming_message(
             conversation.human_handoff = False
             db.session.commit()
 
-            save_message(conversation, "outbound", reply)
+            save_message(conversation, "outbound", reply, message_context=message_context)
             return reply
 
         try:
@@ -801,7 +807,7 @@ def process_incoming_message(
         conversation.human_handoff = True
         db.session.commit()
 
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
     if conversation.current_state == "WAITING_RESERVATION_DATA":
@@ -832,7 +838,7 @@ def process_incoming_message(
         conversation.human_handoff = True
 
         db.session.commit()
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
 
         return reply
 
@@ -845,7 +851,7 @@ def process_incoming_message(
             context["reservation_location"] = "Mercado del Río"
         else:
             reply = "Por favor selecciona una sede usando los botones enviados."
-            save_message(conversation, "outbound", reply)
+            save_message(conversation, "outbound", reply, message_context=message_context)
             return reply
 
         conversation.context = context
@@ -853,7 +859,7 @@ def process_incoming_message(
         db.session.commit()
 
         reply = "Perfecto. ¿Para qué *fecha* quieres la reserva? Ejemplo: viernes 7 de junio"
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
 
@@ -865,7 +871,7 @@ def process_incoming_message(
         db.session.commit()
 
         reply = "Gracias. ¿A qué *hora* deseas reservar? Ejemplo: 8:00 p.m."
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
 
@@ -877,7 +883,7 @@ def process_incoming_message(
         db.session.commit()
 
         reply = "Perfecto. Indícame el *nombre* para la reserva."
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
 
@@ -889,7 +895,7 @@ def process_incoming_message(
         db.session.commit()
 
         reply = "Gracias. ¿Para cuántas *personas* es la reserva?"
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
 
@@ -898,7 +904,7 @@ def process_incoming_message(
 
         if not people.isdigit() or int(people) <= 0:
             reply = "Por favor escribe solo el número de personas. Ejemplo: 4"
-            save_message(conversation, "outbound", reply)
+            save_message(conversation, "outbound", reply, message_context=message_context)
             return reply
 
         context = dict(conversation.context or {})
@@ -916,7 +922,7 @@ def process_incoming_message(
         conversation.human_handoff = True
         db.session.commit()
 
-        save_message(conversation, "outbound", reply)
+        save_message(conversation, "outbound", reply, message_context=message_context)
         return reply
 
     elif normalized == "1":
@@ -1014,6 +1020,6 @@ def process_incoming_message(
         reply = main_menu()
 
     db.session.commit()
-    save_message(conversation, "outbound", reply)
+    save_message(conversation, "outbound", reply, message_context=message_context)
 
     return reply
