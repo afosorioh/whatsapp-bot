@@ -821,6 +821,10 @@ def send_message(conversation_id):
     if not conversation:
         abort(404)
 
+    if (conversation.context or {}).get("delivery_block") == "130497":
+        flash("Meta 130497: WhatsApp delivery restricted. Use a permitted contact channel.", "warning")
+        return redirect(url_for("management.conversation_detail", conversation_id=conversation.id))
+
     if (
         not conversation.human_handoff
         or conversation.current_state == "CLOSED"
@@ -950,6 +954,10 @@ def send_contact(conversation_id):
     if not conversation:
         abort(404)
 
+    if (conversation.context or {}).get("delivery_block") == "130497":
+        flash("Meta 130497: WhatsApp delivery restricted. Use a permitted contact channel.", "warning")
+        return redirect(url_for("management.conversation_detail", conversation_id=conversation.id))
+
     if (
         not conversation.human_handoff
         or conversation.current_state == "CLOSED"
@@ -1040,6 +1048,10 @@ def send_payment_link(conversation_id):
 
     if not conversation:
         abort(404)
+
+    if (conversation.context or {}).get("delivery_block") == "130497":
+        flash("Meta 130497: WhatsApp delivery restricted. Use a permitted contact channel.", "warning")
+        return redirect(url_for("management.conversation_detail", conversation_id=conversation.id))
 
     if (
         not conversation.human_handoff
