@@ -1,12 +1,13 @@
 import json
 from datetime import datetime
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 from sqlalchemy import or_
 
 from app import db
 from app.models import Conversation, Customer, Message
 from app.services.bot_service import process_incoming_message
+from app.services.delivery_service import attach_response, record_status
 from app.services.push_service import send_advisor_message_notification
 from app.services.whatsapp_service import send_whatsapp_message
 
@@ -245,6 +246,12 @@ def receive_webhook():
                         flush=True,
                     )
 
+                    try:
+                        record_status(status)
+                    except Exception:
+                        db.session.rollback()
+                        current_app.logger.exception("Unable to persist WhatsApp status")
+
                 contact_data = _extract_contact_data(value)
 
                 for msg in value.get("messages", []):
@@ -318,7 +325,10 @@ def receive_webhook():
                     )
 
                     if reply:
-                        send_whatsapp_message(recipient, reply)
+                        response = send_whatsapp_message(recipient, reply)
+                        reply_id = getattr(g, "bot_reply_message_id", None)
+                        if reply_id:
+                            attach_response(db.session.get(Message, reply_id), response)
 
     except Exception as exc:
         db.session.rollback()
