@@ -3,7 +3,7 @@ from app.models import Customer, Conversation, Message, Product
 from pathlib import Path
 import re
 from decimal import Decimal
-from flask import current_app
+from flask import current_app, g
 from app.services.whatsapp_service import (
     send_whatsapp_message,
     send_whatsapp_template,
@@ -501,6 +501,9 @@ def save_message(conversation, direction, content, raw_payload=None):
     )
     db.session.add(message)
     db.session.commit()
+    if direction == "outbound":
+        g.bot_reply_message_id = message.id
+    return message
 
 def build_products_message():
     products = Product.query.filter_by(active=True).order_by(Product.name).all()
@@ -562,6 +565,8 @@ def process_incoming_message(
         customer_phone=customer_phone
     )
     conversation = get_or_create_conversation(customer)
+    g.bot_conversation_id = conversation.id
+    g.bot_reply_message_id = None
 
     context = dict(conversation.context or {})
 
