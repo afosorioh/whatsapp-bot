@@ -1,4 +1,5 @@
 import json
+import requests
 from datetime import datetime
 
 from flask import Blueprint, current_app, jsonify, request
@@ -7,6 +8,7 @@ from sqlalchemy import or_
 from app import db
 from app.models import Conversation, Customer, Message
 from app.services.bot_service import process_incoming_message
+from app.services.delivery_service import record_delivery_status
 from app.services.push_service import send_advisor_message_notification
 from app.services.whatsapp_service import send_whatsapp_message
 
@@ -245,6 +247,8 @@ def receive_webhook():
                         flush=True,
                     )
 
+                    record_delivery_status(status)
+
                 contact_data = _extract_contact_data(value)
 
                 for msg in value.get("messages", []):
@@ -309,16 +313,33 @@ def receive_webhook():
                         )
                         continue
 
+                    message_context = {}
                     reply = process_incoming_message(
                         recipient,
                         incoming_text,
                         customer_phone=customer_phone,
                         customer_username=customer_username,
                         profile_name=profile_name,
+                        message_context=message_context,
                     )
 
                     if reply:
-                        send_whatsapp_message(recipient, reply)
+                        outbound = db.session.get(Message, message_context.get("outbound_id")) if message_context.get("outbound_id") else None
+                        try:
+                            response = send_whatsapp_message(recipient, reply)
+                        except requests.HTTPError as exc:
+                            if outbound is not None:
+                                try:
+                                    error = exc.response.json().get("error", {})
+                                except (ValueError, AttributeError):
+                                    error = {"message": "WhatsApp API rejected the message"}
+                                record_delivery_status({"status": "failed", "errors": [error], "recipient_id": recipient}, outbound)
+                            continue
+                        if outbound is not None:
+                            messages = response.get("messages") or []
+                            if messages:
+                                outbound.whatsapp_message_id = messages[0].get("id")
+                                db.session.commit()
 
     except Exception as exc:
         db.session.rollback()
