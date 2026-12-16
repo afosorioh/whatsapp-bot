@@ -28,6 +28,7 @@ from app.services.whatsapp_service import (
     send_whatsapp_message,
 )
 from app.services.wompi_service import create_payment_link
+from app.services.delivery_service import delivery_status
 from app.services.push_service import (
     delete_push_subscription,
     save_push_subscription,
@@ -266,10 +267,16 @@ def _message_media_metadata(message):
     }
 
 
+def _contact_phone(conversation):
+    value = _display_contact(conversation).strip().lstrip("+")
+    return "+" + value if value.isascii() and value.isdigit() and 8 <= len(value) <= 15 else None
+
+
 def _serialize_message(message):
     return {
         "id": message.id,
         "direction": message.direction,
+        "delivery": delivery_status(message),
         "content": message.content or "",
         "message_type": message.message_type or "text",
         "media": _message_media_metadata(message),
@@ -643,6 +650,7 @@ def conversation_detail(conversation_id):
         conversation=conversation,
         customer_name=_display_name(conversation),
         customer_contact=_display_contact(conversation),
+        customer_phone=_contact_phone(conversation),
         messages=messages,
         history_items=history_items,
         payments=[
@@ -758,6 +766,12 @@ def conversation_messages(conversation_id):
             and conversation.current_state != "CLOSED"
         ),
         "messages": [_serialize_message(message) for message in messages],
+        "delivery_blocked": bool((conversation.context or {}).get("delivery_blocked")),
+        "delivery_updates": [
+            {"id": m.id, "delivery": delivery_status(m)}
+            for m in Message.query.filter_by(conversation_id=conversation.id, direction="outbound").all()
+            if delivery_status(m)
+        ],
     })
 
 
@@ -812,6 +826,10 @@ def send_message(conversation_id):
 
     if not conversation:
         abort(404)
+
+    if (conversation.context or {}).get("delivery_blocked"):
+        flash("Meta restricts messaging to this customer. Use an appropriate alternative contact channel.", "warning")
+        return redirect(url_for("management.conversation_detail", conversation_id=conversation.id))
 
     if (
         not conversation.human_handoff
@@ -942,6 +960,10 @@ def send_contact(conversation_id):
     if not conversation:
         abort(404)
 
+    if (conversation.context or {}).get("delivery_blocked"):
+        flash("Meta restricts messaging to this customer. Use an appropriate alternative contact channel.", "warning")
+        return redirect(url_for("management.conversation_detail", conversation_id=conversation.id))
+
     if (
         not conversation.human_handoff
         or conversation.current_state == "CLOSED"
@@ -1032,6 +1054,10 @@ def send_payment_link(conversation_id):
 
     if not conversation:
         abort(404)
+
+    if (conversation.context or {}).get("delivery_blocked"):
+        flash("Meta restricts messaging to this customer. Use an appropriate alternative contact channel.", "warning")
+        return redirect(url_for("management.conversation_detail", conversation_id=conversation.id))
 
     if (
         not conversation.human_handoff
