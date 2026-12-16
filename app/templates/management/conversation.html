@@ -418,6 +418,7 @@
 {% endblock %}
 
 {% macro render_message(message) %}
+{% set delivery = (message.raw_payload or {}).get('delivery_status', {}) %}
 <div class="message-row {{ message.direction }}" data-message-id="{{ message.id }}">
     <div class="bubble">
         {% if message.message_type in ['image', 'document', 'audio', 'video', 'sticker'] %}
@@ -446,6 +447,9 @@
         {% endif %}
         <div class="message-time">
             {% if message.created_at %}{{ management_local_datetime(message.created_at) }}{% endif %}
+            {% if message.direction == 'outbound' %}
+            <span class="delivery-indicator" style="margin-left:6px;{% if delivery.get('status') == 'failed' %}color:#b42318;{% elif delivery.get('status') == 'read' %}color:#0679bc;{% endif %}">{% if delivery.get('status') == 'failed' %}⚠ Failed{% for error in delivery.get('errors', []) %} · {{ error.get('code', '') }} {{ error.get('message') or error.get('title') or '' }}{% endfor %}{% elif delivery.get('status') == 'read' %}✓✓ Read{% elif delivery.get('status') == 'delivered' %}✓✓ Delivered{% elif delivery.get('status') == 'sent' %}✓ Sent{% elif message.whatsapp_message_id %}Pending confirmation{% else %}Untracked{% endif %}</span>
+            {% endif %}
         </div>
     </div>
 </div>
@@ -461,7 +465,16 @@
         <div class="chat-header">
             <div>
                 <div style="font-weight:750;font-size:18px;">{{ customer_name }}</div>
-                <div class="muted">{{ customer_contact }}</div>
+                <div class="muted" style="overflow-wrap:anywhere;">{{ customer_contact }}</div>
+                {% if customer_phone %}
+                <a href="tel:{{ customer_phone }}" class="btn btn-secondary" style="margin-top:6px;">Call {{ customer_phone }}</a>
+                {% endif %}
+                {% if (conversation.context or {}).get('customer_username') %}
+                <div class="muted">Username: {{ conversation.context.get('customer_username') }}</div>
+                {% endif %}
+                {% if not customer_phone and not (conversation.context or {}).get('customer_username') %}
+                <div class="muted">Only the WhatsApp technical identifier is available; not necessarily a callable number.</div>
+                {% endif %}
             </div>
             {% if conversation.human_handoff and conversation.current_state != 'CLOSED' %}
                 <span style="background:#dcfae6;color:#067647;padding:6px 10px;border-radius:999px;font-weight:700;font-size:13px;">Advisor mode</span>
@@ -470,6 +483,10 @@
             {% endif %}
         </div>
 
+        <div id="delivery-block-warning" class="flash flash-danger" role="alert" {% if not (conversation.context or {}).get('delivery_blocked') %}hidden{% endif %}>
+            <strong>Meta error 130497 — outgoing WhatsApp messages restricted.</strong>
+            <div>Customer contact: {{ customer_contact }}. Use an appropriate alternative channel for the customer’s request; do not retry via this API.</div>
+        </div>
         <div id="messages" class="messages">
             {% for message in messages %}
                 {{ render_message(message) }}
@@ -891,6 +908,28 @@
         return fragment;
     }
 
+    function updateDelivery(row, delivery) {
+        if (!row || !row.classList.contains('outbound')) return;
+        const time = row.querySelector('.message-time');
+        if (!time) return;
+        let indicator = time.querySelector('.delivery-indicator');
+        if (!indicator) {
+            indicator = document.createElement('span');
+            indicator.className = 'delivery-indicator';
+            indicator.style.marginLeft = '6px';
+            time.appendChild(indicator);
+        }
+        const state = (delivery || {}).status;
+        const labels = {sent:'✓ Sent', delivered:'✓✓ Delivered', read:'✓✓ Read', failed:'⚠ Failed'};
+        indicator.textContent = labels[state] || 'Pending confirmation';
+        indicator.style.color = state === 'failed' ? '#b42318' : state === 'read' ? '#0679bc' : '';
+        if (state === 'failed') {
+            for (const error of delivery.errors || []) {
+                indicator.textContent += ' · ' + (error.code || '') + ' ' + (error.message || error.title || '');
+            }
+        }
+    }
+
     function appendMessage(message) {
         if (!container) return;
         if (document.querySelector('[data-message-id="' + message.id + '"]')) return;
@@ -910,6 +949,7 @@
         bubble.appendChild(time);
         row.appendChild(bubble);
         container.appendChild(row);
+        if (message.direction === "outbound") updateDelivery(row, message.delivery);
         scrollToBottom();
     }
 
@@ -934,12 +974,20 @@
                 appendMessage(message);
                 lastId = Math.max(lastId, message.id);
             });
+            for (const update of data.delivery_updates || []) {
+                updateDelivery(container.querySelector('[data-message-id="' + Number(update.id) + '"]'), update.delivery);
+            }
+            if (data.delivery_blocked) {
+                document.getElementById('delivery-block-warning').hidden = false;
+                if (composer) composer.querySelectorAll('button, textarea, input').forEach(el => el.disabled = true);
+            }
         } catch (error) {
             console.debug('Inbox polling failed', error);
         }
     }
 
     if (container) {
+        if (!document.getElementById("delivery-block-warning").hidden && composer) composer.querySelectorAll("button, textarea, input").forEach(el => el.disabled = true);
         scrollToBottom();
         setInterval(poll, 3000);
         if (paymentStatusList) {
