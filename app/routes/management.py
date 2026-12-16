@@ -273,6 +273,7 @@ def _serialize_message(message):
         "content": message.content or "",
         "message_type": message.message_type or "text",
         "media": _message_media_metadata(message),
+        "delivery": (message.raw_payload or {}).get("delivery") or {},
         "created_at": _local_isoformat(message.created_at),
     }
 
@@ -758,6 +759,13 @@ def conversation_messages(conversation_id):
             and conversation.current_state != "CLOSED"
         ),
         "messages": [_serialize_message(message) for message in messages],
+        "delivery_updates": [
+            {"id": item.id, "delivery": (item.raw_payload or {}).get("delivery") or {}}
+            for item in Message.query.filter_by(
+                conversation_id=conversation.id, direction="outbound"
+            ).all()
+        ],
+        "delivery_block": (conversation.context or {}).get("delivery_block"),
     })
 
 
